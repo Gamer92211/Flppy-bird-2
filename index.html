@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Flappy Bird - Sheeraz Edition</title>
+<style>
+html, body {
+    width: 100%; height: 100%; margin:0; padding:0;
+    overflow: hidden; background: #70c5ce;
+    touch-action: none; user-select: none;
+}
+canvas { display: block; width: 100vw; height: 100vh; background: #70c5ce; }
+
+#credits { position:absolute; bottom:10px; right:15px; color:white; font-weight:bold; z-index:200; text-shadow:2px 2px #000; opacity:0.8; }
+
+/* Modern UI Background */
+.screen {
+    position: absolute; width: 100%; height: 100%;
+    display: flex; flex-direction: column; justify-content:center; align-items:center;
+    background: linear-gradient(135deg, #6dd5fa, #2980b9);
+    color:white; text-align:center;
+    z-index: 10;
+    border-radius: 20px;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 0 50px rgba(0,0,0,0.4);
+}
+
+/* Buttons */
+.btn {
+    background: linear-gradient(45deg, #f1c40f, #e67e22);
+    color:white; border:none; padding:12px 30px;
+    font-size:20px; border-radius:15px; margin:10px; cursor:pointer;
+    box-shadow: 0 5px #d35400, 0 0 15px rgba(241,196,15,0.7);
+    font-weight:bold; outline:none; transition:0.2s;
+}
+.btn:hover { transform: scale(1.05); box-shadow: 0 5px #d35400, 0 0 25px rgba(241,196,15,0.9); }
+.btn:active { transform: scale(0.95); box-shadow: 0 2px #d35400, 0 0 15px rgba(241,196,15,0.7); }
+
+/* Levels Grid */
+.level-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-top:15px; }
+.lvl-btn {
+    width:50px; height:50px; border-radius:10px;
+    display:flex; justify-content:center; align-items:center;
+    font-weight:bold; border:2px solid rgba(255,255,255,0.5);
+    background:#333; color:#888; font-size:18px;
+}
+.lvl-unlocked { background:#f1c40f !important; color:#000 !important; border-color:#fff !important; }
+</style>
+</head>
+<body oncontextmenu="return false;">
+<div id="credits">Created by Sheeraz</div>
+
+<!-- Main Menu -->
+<div id="main-menu" class="screen">
+    <h1 style="font-size:10vw; text-shadow:2px 2px #000; margin:0;">FLAPPY BIRD</h1>
+    <p style="margin:10px 0;">SELECT A ROUND</p>
+    <div class="level-grid" id="level-grid"></div>
+    <button class="btn" id="start-btn">START</button>
+</div>
+
+<!-- Status Screen -->
+<div id="status-screen" class="screen" style="display:none;">
+    <h1 id="status-title" style="font-size:10vw;">CRASHED!</h1>
+    <h2 id="final-score" style="font-size:5vw; margin:10px 0;">Score: 0</h2>
+    <div>
+        <button class="btn" id="menu-btn">MENU</button>
+        <button class="btn" id="action-btn">RETRY</button>
+    </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas=document.getElementById("gameCanvas");
+const ctx=canvas.getContext("2d");
+let unlocked = parseInt(localStorage.getItem("flappy_v_final_fixed"))||1;
+
+function resize(){ canvas.width=window.innerWidth||800; canvas.height=window.innerHeight||600; }
+window.addEventListener('resize', resize); resize();
+document.addEventListener('touchmove', e=>e.preventDefault(), {passive:false});
+
+// Audio
+const audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+function playS(f,t,d,v){ if(audioCtx.state==='suspended') audioCtx.resume();
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type=t; o.frequency.setValueAtTime(f,audioCtx.currentTime);
+    g.gain.setValueAtTime(v,audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.01,audioCtx.currentTime+d);
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime+d);
+}
+const sfx = {
+    flap:()=>playS(400,'triangle',0.1,0.1),
+    score:()=>{ playS(600,'sine',0.1,0.1); setTimeout(()=>playS(900,'sine',0.1,0.1),80); },
+    die:()=>playS(120,'sawtooth',0.4,0.2),
+    win:()=>[523,659,783,1046].forEach((n,i)=>setTimeout(()=>playS(n,'sine',0.3,0.1), i*150))
+};
+
+// Game vars
+let bird={x:60,y:0,w:42,h:32,v:0}, pipes=[], score=0, frame=0, isRunning=false, currentLvl=1;
+const targets=[5,10,15,20,25,30,35,40,45,50];
+
+function drawBird(){
+    ctx.save();
+    ctx.translate(bird.x+bird.w/2,bird.y+bird.h/2);
+    ctx.rotate(Math.min(Math.PI/4,Math.max(-Math.PI/4,bird.v*0.1)));
+    ctx.fillStyle="#f1c40f"; ctx.beginPath(); ctx.ellipse(0,0,bird.w/2,bird.h/2,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="white"; ctx.beginPath(); ctx.arc(12,-6,8,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="black"; ctx.beginPath(); ctx.arc(15,-6,3,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#e67e22"; ctx.beginPath(); ctx.moveTo(18,0); ctx.lineTo(28,6); ctx.lineTo(18,12); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="white"; ctx.beginPath(); ctx.ellipse(-12,Math.sin(frame*0.25)*6,11,7,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+}
+
+function resetGame(){ pipes=[]; score=0; frame=0; bird.y=canvas.height*0.4; bird.v=0; isRunning=false; }
+
+function start(lvl){
+    if(audioCtx.state==='suspended') audioCtx.resume();
+    currentLvl=lvl; resetGame(); isRunning=true; requestAnimationFrame(loop);
+    document.getElementById("main-menu").style.display="none";
+    document.getElementById("status-screen").style.display="none";
+}
+
+document.getElementById("start-btn").addEventListener("click", ()=>start(unlocked));
+document.getElementById("menu-btn").addEventListener("click", ()=>{
+    resetGame(); document.getElementById("status-screen").style.display="none"; document.getElementById("main-menu").style.display="flex";
+});
+
+window.addEventListener("pointerdown", e=>{ 
+    if(e.target.tagName!=="BUTTON" && isRunning){ bird.v=-canvas.height*0.013; sfx.flap(); }
+});
+
+function loop(){
+    if(!isRunning) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    bird.v+=canvas.height*0.00065; bird.y+=bird.v;
+    drawBird();
+
+    ctx.fillStyle="white";
+    ctx.font=Math.floor(canvas.width*0.06)+"px Arial";
+    ctx.textAlign="center";
+    ctx.fillText(score + " / " + targets[currentLvl-1], canvas.width/2, canvas.height*0.12);
+
+    let speed=2.5+currentLvl*0.45;
+    let gap=canvas.height*0.28;
+    if(frame%95===0) pipes.push({x:canvas.width,h:Math.random()*(canvas.height-gap-180)+90,pass:false});
+
+    for(let i=pipes.length-1;i>=0;i--){
+        pipes[i].x-=speed;
+        ctx.fillStyle="#2ecc71";
+        ctx.fillRect(pipes[i].x,0,65,pipes[i].h);
+        ctx.fillRect(pipes[i].x,pipes[i].h+gap,65,canvas.height);
+
+        if(bird.x+8<pipes[i].x+65 && bird.x+bird.w-8>pipes[i].x &&
+           (bird.y+8<pipes[i].h || bird.y+bird.h-8>pipes[i].h+gap)) finish(false);
+
+        if(!pipes[i].pass && pipes[i].x+65<bird.x){ pipes[i].pass=true; score++; sfx.score();
+            if(score>=targets[currentLvl-1]) finish(true);
+        }
+
+        if(pipes[i].x<-120) pipes.splice(i,1);
+    }
+    if(bird.y+bird.h>canvas.height || bird.y<0) finish(false);
+    frame++; if(isRunning) requestAnimationFrame(loop);
+}
+
+function finish(win){
+    isRunning=false;
+    const screen=document.getElementById("status-screen");
+    const btn=document.getElementById("action-btn");
+    const final=document.getElementById("final-score");
+    screen.style.display="flex";
+    final.innerText="Score: "+score + (win?" ✅":"");
+    if(win){ sfx.win(); document.getElementById("status-title").innerText="CLEARED! 🏆";
+        if(currentLvl===unlocked && unlocked<10){ unlocked++; localStorage.setItem("flappy_v_final_fixed", unlocked); }
+        btn.innerText="NEXT ROUND"; btn.onclick=()=>start(currentLvl+1);
+    } else { sfx.die(); document.getElementById("status-title").innerText="CRASHED! 💥";
+        btn.innerText="RETRY"; btn.onclick=()=>start(currentLvl);
+    }
+}
+
+// Level buttons
+const grid=document.getElementById("level-grid");
+for(let i=1;i<=10;i++){
+    let b=document.createElement("div");
+    b.className="lvl-btn "+(i<=unlocked?"lvl-unlocked":"");
+    b.innerText=i<=unlocked?i:"🔒";
+    if(i<=unlocked) b.onclick=()=>start(i);
+    grid.appendChild(b);
+}
+</script>
+</body>
+</html>
